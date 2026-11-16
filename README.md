@@ -30,17 +30,17 @@
 
 ## 1. 진행 현황 (발제 필수 과제 기준)
 
-> 기준: main `506607b` (2026-11-12). ✅ 구현됨 · 🟡 일부 구현 · ⬜ 아직 없음
+> 기준: main `2f09443` (2026-11-16 문서 점검). ✅ 구현됨 · 🟡 일부 구현 · ⬜ 아직 없음
 
 | 필수 과제 | 항목 | 상태 | 위치 |
 |---|---|---|---|
 | **1. PDF 기반 RAG 서비스** | PDF 텍스트·표 추출, 청킹, 출처(book_id·page) 보존 | ✅ | `src/rag_service/ingestion/` |
-| | Qdrant 색인 (난이도별 컬렉션) | ✅ Basic·Intermediate | `ingestion/index_sync.py`, `storage/qdrant_store.py` |
+| | Qdrant 색인 (난이도별 컬렉션, dense + sparse m3·bm25) | ✅ Basic·Intermediate·Advanced | `ingestion/index_sync.py`, `storage/qdrant_store.py` |
 | | 답변 + 출처(문서명·페이지) 표시 | ✅ | `pipeline/chain.py`, `generation/sources.py` |
 | | 추가 확인(`needs_clarification`)·보류(`abstained`) 상태 | ✅ | `contracts/schemas.py` (`RagAnswer`) |
 | | 질문 사전 판단(차단·잡담·질문 재작성), 답변 사후 검사 | ✅ | `generation/guard.py` |
 | | 채팅 화면 (Streamlit, API 호출·최근 5턴 대화 기록) | ✅ | `client/client.py` |
-| **2. 세 가지 RAG 방식 비교** | Naive / Hybrid / Hybrid + Rerank 검색기 | ✅ 두 가지 구현, 같은 체인에서 선택 (`impl`) | `retrieval_a/`, `retrieval_b/` (아래 3장) |
+| **2. 세 가지 RAG 방식 비교** | Naive / Hybrid / Hybrid + Rerank 검색기 | ✅ 두 가지 구현, 같은 체인에서 선택 (`impl`). 서비스는 retrieval_b | `retrieval_a/`, `retrieval_b/` (아래 3장) |
 | | 같은 질문으로 검색 성능 비교 | ✅ 검색 지표 | `evaluation/langfuse_experiment.py`, `evaluation/retrieval/retrieval_b_compare.py` |
 | | 같은 질문으로 답변 품질 비교 | ✅ 세 방식 × 두 구현을 같은 체인·평가셋으로 실행 | `evaluation/langfuse_experiment.py` |
 | **3. FastAPI · LangChain · Langfuse** | LangChain 체인 (검색 → 프롬프트 → gpt-6-luna → 출처) | ✅ | `pipeline/chain.py` |
@@ -61,19 +61,19 @@
 
 ```
 [문서 준비]  data/{난이도}/shipping/documents/*.pdf
-              → ingestion (텍스트·표 추출 → page / para / table 청크 → 청크별 맥락 한 줄)
-              → artifacts/corpus/{난이도}/shipping/*.jsonl
-              → bge-m3 임베딩 → Qdrant 컬렉션 kant_shipping_{난이도}_bge-m3
+              → ingestion (텍스트·표 추출 → page / para / table 청크 → 쪽마다 LLM 한 번 호출해 청크별 맥락 한 줄)
+              → artifacts/corpus/{난이도}/shipping/*.jsonl (바뀐 문서만 다시 청킹, 이전 버전은 history/)
+              → bge-m3 dense + sparse(m3·bm25) → Qdrant 컬렉션 kant_shipping_{난이도}_bge-m3 (바뀐 청크만 동기화)
 
 [질문 처리]  client/client.py (Streamlit) ──HTTP, X-API-Key──▶ main.py (FastAPI POST /query)
               → 요청 검증 (contracts/query.py), 요청 ID 발급
               → pipeline/chain.py create_service_chain
                    질문 사전 판단 (guard LLM): block / direct / rag, 검색용 질문 재작성, 여러 내용이면 나눠 묻기
-                   → 검색 (retrieval_mode: naive | hybrid | hybrid_rerank). 나눠 찾은 질문은 동시에 검색
+                   → 검색 (retrieval_b, retrieval_mode: naive | hybrid | hybrid_rerank). 나눠 찾은 질문은 동시에 검색(retriever.map)해 번갈아 합침 (최대 12개)
                    → 문맥 만들기 ([S1] 파일명 / page …), 필요하면 쪽 전체로 확장(page_context)
                    → gpt-6-luna 구조화 출력 (status, answer, reason, source_ids). 답변 프롬프트 = 기본 지시 + 방어 문장
                    → 코드가 source_ids를 실제 검색 결과와 맞춰 출처 붙이기
-                   → 답변 사후 검사 (기본은 규칙 검사, RAG_ANSWER_GUARD=llm이면 LLM 검사)
+                   → 답변 사후 검사 (기본은 규칙 검사 → LLM 호출은 사전 판단 1번 + 답변 1번. RAG_ANSWER_GUARD=llm이면 LLM 검사 1번 추가)
               → 응답 (answer, status, sources, request_id, trace_id, elapsed) → 화면 표시
                  화면은 /query?stream=true로 진행 단계와 답변 미리보기를 받다가 마지막에 검사가 끝난 최종 응답을 받음
               → 전 과정 Langfuse 기록 (trace metadata에 request_id·retrieval_mode·difficulty)
@@ -96,30 +96,34 @@
 | 답변 생성 모델 | `gpt-6-luna` | `pipeline/chain.py`, `generation/guard.py` |
 | 임베딩 모델 | `BAAI/bge-m3` | `config/chunking.yaml` (색인), `config/retrieval_a/models.yaml` (retrieval_a 검색) |
 | 리랭커 | `BAAI/bge-reranker-v2-m3` | `config/retrieval_a/models.yaml`, `retrieval_b/rerank.py` |
-| 벡터 저장소 | Qdrant Cloud (팀 공용 클러스터), `QDRANT_URL`이 비면 로컬 폴더 | `config/chunking.yaml` |
+| 벡터 저장소 | Qdrant, 팀 내부 서버에 Docker로 직접 운영 (11/9에 Qdrant Cloud에서 옮김). `QDRANT_URL`이 비면 로컬 폴더 | `.env`, `config/chunking.yaml` |
+| 실행 기록 | Langfuse, 팀 내부 서버에 Docker로 직접 운영 | `.env` (`LANGFUSE_HOST`) |
 | 컬렉션 이름 | `kant_shipping_{난이도}_bge-m3` | `config/chunking.yaml` |
-| 청크 | 최대 300토큰, overlap 0, 레벨 page / para / table | `config/chunking.yaml` |
-| 청크 맥락 | 청크마다 gpt-6-luna가 맥락 한 줄 작성 (Contextual Retrieval) | `config/chunking.yaml`, `ingestion/context.py` |
+| 컬렉션 벡터 | dense(bge-m3, 1024차원) + sparse `m3`(bge-m3 단어 가중치) + sparse `bm25`(Kiwi BM25, IDF는 Qdrant 계산) | `config/chunking.yaml` `index.sparse` |
+| 청크 | 최대 300토큰, overlap 0, 레벨 page / para / table (row는 기본 off, 문장 단위 청크 없음) | `config/chunking.yaml` |
+| 청크 맥락 | 쪽마다 gpt-6-luna를 한 번 불러 그 쪽 청크들의 맥락 한 줄씩 작성 (Contextual Retrieval). 원문에 없는 숫자가 들어간 맥락은 버림 | `config/chunking.yaml`, `ingestion/context.py` |
 | 검색 레벨 | para + table (page는 쪽 확장·출처용) | 각 검색기 설정 |
-| 최종 청크 수 k | 5 (나눠 찾기 사용 시 합쳐서 최대 8) | 각 검색기 설정, `pipeline/chain.py` |
+| 최종 청크 수 k | 서비스: basic 10 / intermediate 5 / advanced 8 (k 실험 결과, 2026-11-13). 나눠 찾기 사용 시 합쳐서 최대 12. 검색기 단독 기본값은 5 | `pipeline/chain.py` `SERVICE_TOP_K`, `config/generation/rag.yaml` `max_docs` |
 
 ### 검색 방식별 설정
 
-팀에서 두 가지 구현을 각각 만들었습니다. 서비스(API·채팅 화면)는 **retrieval_a**를 쓰고, 평가에서는 `create_chain(..., impl="retrieval_b")`나 `langfuse_experiment.py --impl retrieval_b`로 retrieval_b를 같은 체인에 꽂아 비교합니다.
+팀에서 두 가지 구현을 각각 만들었습니다. 서비스(API·채팅 화면)는 **retrieval_b**를 씁니다 (`pipeline/chain.py`의 `SERVICE_IMPL = "retrieval_b"`). retrieval_a는 `create_chain(..., impl="retrieval_a")`(기본값)나 `langfuse_experiment.py`(기본 retrieval_a, `--impl retrieval_b`로 전환)로 같은 체인에 꽂아 비교합니다.
 
-| 방식 | retrieval_a (`config/retrieval_a/*.yaml`) | retrieval_b (`src/rag_service/retrieval_b/`) |
+| 방식 | retrieval_a (`config/retrieval_a/*.yaml`) | retrieval_b (`src/rag_service/retrieval_b/`) — 서비스 |
 |---|---|---|
-| Naive | bge-m3 Dense, top_k 5 | bge-m3 Dense, k 5 |
+| Naive | bge-m3 Dense, top_k 5 | bge-m3 Dense (Qdrant HNSW), 상위 k개 |
 | 모델 설정 | `models.yaml` 프로필 (기본: 난이도 이름 `basic`·`intermediate`·`advanced`) | 튜닝 기본값은 `retrieval_b/settings.py`, 모델 이름은 `EMBEDDING_MODEL`·`RERANKER_MODEL` 환경변수 (선택) |
-| 키워드 검색 | bge-m3 Sparse (프로필 `bge-m3-bm25`는 BM25 + Kiwi) | BM25 (Kiwi 형태소 토큰화) |
-| Hybrid | Dense 0.7 + Sparse 0.3, min-max 정규화 합산 | Dense·BM25 각 30개 후보 → RRF(k=60) |
-| Hybrid + Rerank | Hybrid 후보 50개 → 리랭커 → 상위 5개 | Hybrid 후보 50개 → 리랭커 → 상위 5개 |
-| 체인 연결 | ✅ 서비스 기본 (`naive`, `hybrid`, `hybrid_rerank`) | ✅ `impl="retrieval_b"`로 같은 체인에서 사용 (평가용) |
+| 키워드 검색 | Qdrant의 sparse 벡터 `m3`(bge-m3 Sparse). 프로필 `bge-m3-bm25`는 sparse 벡터 `bm25` | BM25 (`rank_bm25`, 서버 메모리). 청크는 Qdrant에서 읽고, 토큰은 `qdrant_store.bm25_tokens`(번호·코드는 통째로 한 단어 + Kiwi 형태소) |
+| Hybrid | Qdrant에 dense·sparse 각 500개 후보 → min-max 정규화 0.5 : 0.5 합산 | Dense·BM25 각 30개 후보 → RRF 1:1 (rrf_k=60) → 상위 k개 |
+| Hybrid + Rerank | Hybrid 후보 50개 → 리랭커 → 상위 5개 | Dense·BM25 각 50개 → RRF 상위 50개 → 리랭커(bge-reranker-v2-m3) → 상위 k개 |
+| 체인 연결 | ✅ `impl="retrieval_a"` (평가 비교용) | ✅ 서비스 기본 (`naive`, `hybrid`, `hybrid_rerank`) |
 
-- retrieval_a 모델은 `config/retrieval_a/models.yaml`의 프로필로 고릅니다. 지금 프로필은 `basic`, `intermediate`, `bge-m3`(모두 bge-m3 + bge-m3 Sparse + bge-reranker-v2-m3)와 `bge-m3-bm25`(Hybrid 키워드 검색만 BM25 + Kiwi)입니다. 프로필을 안 고르면 난이도 이름의 프로필을 씁니다.
+- 서비스의 최종 문맥 수 k만 난이도별로 다릅니다 (`SERVICE_TOP_K`: basic 10 / intermediate 5 / advanced 8). 후보 수(30), 리랭크 후보 수(50), RRF k(60)는 세 난이도가 같습니다.
+- retrieval_a 모델은 `config/retrieval_a/models.yaml`의 프로필로 고릅니다. 지금 프로필은 `basic`, `intermediate`, `advanced`, `bge-m3`(모두 bge-m3 + bge-m3 Sparse + bge-reranker-v2-m3), `bge-m3-bm25`(Hybrid 키워드 검색만 BM25)와 리랭커 비교용 `bge-m3-rr-ko`, `bge-m3-rr-dongjin`입니다. 프로필을 안 고르면 난이도 이름의 프로필을 씁니다.
+- retrieval_a의 `naive.yaml`, `rerank.yaml`에는 난이도별로 값을 덮어쓰는 `by_difficulty`가 있습니다 (지금은 세 난이도 모두 top_k 5, 리랭크 후보 50).
 - 체인에서도 `create_chain(domain, difficulty, profile=None)`으로 프로필을 고를 수 있습니다. `None`이면 기존과 같습니다.
 - 어느 프로필이든 임베딩이 bge-m3이면 같은 컬렉션 `kant_shipping_{난이도}_bge-m3`을 씁니다.
-- retrieval_b의 튜닝 값(k, 레벨, 후보 수, RRF k, 리랭크 후보 수·길이)은 `.env`에서 읽지 않습니다. 팀 기본값은 `src/rag_service/retrieval_b/settings.py`의 `Settings` 한 곳에만 있고, 개인 실험은 평가 스크립트의 명령줄 옵션으로 바꿉니다: `--k`, `--levels`, `--cand`, `--rrf`, `--rerank-n`, `--rerank-len` (`retrieval_b_compare.py`는 k만 `--ks`).
+- retrieval_b의 튜닝 값(k, 레벨, 후보 수, RRF k, 리랭크 후보 수·길이, BM25 청크 출처)은 `.env`에서 읽지 않습니다. 팀 기본값은 `src/rag_service/retrieval_b/settings.py`의 `Settings` 한 곳에만 있고(서비스 k는 `chain.py`가 덮어씀), 개인 실험은 평가 스크립트의 명령줄 옵션으로 바꿉니다: `--k`, `--levels`, `--cand`, `--rrf`, `--rerank-n`, `--rerank-len`, `--bm25-source` (`retrieval_b_compare.py`는 k만 `--ks`).
 - 답변·검사 모델 설정(추론 강도, 제한 시간, 재시도, 출력 토큰 상한)은 `.env`의 `RAG_*` 값, 나눠 찾기 개수와 최대 문맥 수는 `config/generation/rag.yaml`에 있습니다.
 
 ---
@@ -209,7 +213,7 @@ uv run pytest -m "not integration"
 ```
 
 `설치 OK`가 나오고 pytest가 실패 없이 끝나면 준비 완료입니다 (약 2~3분).
-- `integration` 표시가 붙은 테스트는 Qdrant Cloud·모델 다운로드가 필요해서 평소에는 뺍니다.
+- `integration` 표시가 붙은 테스트는 팀 Qdrant 서버 접속·모델 다운로드가 필요해서 평소에는 뺍니다.
 - ruff는 내가 고친 파일에 스타일 오류가 없는지 확인하는 용도입니다. 특정 파일만 볼 때는 `uv run ruff check 파일경로`.
 
 ---
@@ -245,7 +249,7 @@ uv run streamlit run client/client.py
 ```
 
 API 서버(5-1)가 먼저 떠 있어야 합니다. 화면은 `RAG_API_URL`로 질문을 보내고 검색기·모델을 직접 불러오지 않습니다.
-사이드바에서 **데이터셋(난이도), 검색 방식(naive / hybrid / hybrid+rerank), 페이지 전체 참고(쪽 확장)**를 고르고 질문합니다. 답변은 생성되는 대로 화면에 나옵니다. 최근 5턴 대화를 같이 보내 짧은 후속 답변도 이어 받습니다.
+사이드바에서 **데이터셋(난이도), 검색 방식(naive / hybrid / hybrid+rerank), 페이지 전체 참고(쪽 확장)**를 고르고 질문합니다. 데이터셋을 바꾸면 그 난이도의 추천 검색 방식이 자동으로 골라지고 "(추천)" 표시가 붙습니다 (`client.py`의 `RECOMMENDED_MODE`, 지금은 세 난이도 모두 hybrid). 직접 바꾸면 그 값을 씁니다. 답변은 생성되는 대로 화면에 나옵니다. 최근 5턴 대화를 같이 보내 짧은 후속 답변도 이어 받습니다.
 화면 모양은 `client/style.css`, `.streamlit/config.toml`에서 정합니다.
 답변 아래 접는 칸에서 출처(파일명, 페이지, 원문)와 요청 ID를 확인할 수 있습니다.
 
@@ -275,7 +279,7 @@ uv run python -m rag_service.ingestion.menu
 
 번호를 골라 청킹 실행이나 되돌리기를 합니다. 자세한 내용은 [docs/chunking_guide.md](docs/chunking_guide.md)를 보세요.
 
-> ⚠️ Qdrant는 팀이 한 클러스터를 같이 씁니다. **청킹 담당이 아니면 Qdrant 동기화(메뉴에서 동기화 켜기, `--index-only`, `--reindex`)를 돌리지 마세요.** 청크 파일은 저장소에 이미 있고, Qdrant에도 올라가 있습니다.
+> ⚠️ Qdrant는 팀 서버에 있는 하나를 같이 씁니다. **청킹 담당이 아니면 Qdrant 동기화(메뉴에서 동기화 켜기, `--index-only`, `--reindex`)를 돌리지 마세요.** 청크 파일은 저장소에 이미 있고, Qdrant에도 올라가 있습니다.
 
 ---
 
@@ -432,6 +436,8 @@ uv run python evaluation/security/run_security_compare.py --report-only       # 
 
 ### 8-3. 최종 선택 이유와 한계
 
+> 지금 코드에 반영된 설정 (2026-11-16 기준): 서비스 검색 구현 retrieval_b (`chain.py` `SERVICE_IMPL`), 최종 문맥 수 basic 10 / intermediate 5 / advanced 8 (`SERVICE_TOP_K`), 채팅 화면 추천 검색 방식은 세 난이도 모두 hybrid (`client.py` `RECOMMENDED_MODE`). 아래 선택 이유는 비교표를 채운 뒤 적습니다.
+
 - 최종 검색 방식:
 - 선택 이유 (품질·시간·토큰을 함께 봄):
 - 좋아지거나 나빠진 대표 사례 (원문 대조):
@@ -446,22 +452,23 @@ kant-rag/
 ├── client/                    # Streamlit 채팅 화면 (client.py, style.css)
 ├── config/
 │   ├── chunking.yaml          # 청킹·색인 설정
+│   ├── generation/rag.yaml    # 나눠 찾기 개수(max_sub_questions 3), 최대 문맥 수(max_docs 12)
 │   └── retrieval_a/           # retrieval_a 검색 설정 (models.yaml 모델 프로필, naive, hybrid, rerank)
 ├── data/                      # 원본 데이터 (shipping만 사용)
 │   └── {basic,intermediate,advanced}/shipping/
 │       ├── documents/         # PDF (Basic 15, Intermediate 50, Advanced 120)
 │       └── evaluation/        # 평가 질문·정답 JSON
 ├── artifacts/
-│   └── corpus/{난이도}/shipping/   # 청크 jsonl, 맥락 캐시, manifest (Basic·Intermediate)
+│   └── corpus/{난이도}/shipping/   # 청크 jsonl, 맥락 캐시, manifest (Basic·Intermediate·Advanced). history/는 로컬 전용
 ├── docs/                      # 청킹 가이드·스펙, 평가 지표 안내서, 리랭커 비교 기록
 ├── src/rag_service/
 │   ├── ingestion/             # PDF → 청크 → 맥락 → jsonl → Qdrant 동기화
 │   ├── storage/               # Qdrant 접속, 청크 읽기 (공통)
 │   ├── contracts/             # 청크·답변·가드 데이터 형식
-│   ├── retrieval_a/           # 검색기 구현 A (체인에 연결됨) + 검색·RAGAS 채점
-│   ├── retrieval_b/           # 검색기 구현 B + Hit@k·Recall@k 채점
+│   ├── retrieval_a/           # 검색기 구현 A (평가 비교용) + 검색·RAGAS 채점
+│   ├── retrieval_b/           # 검색기 구현 B (서비스에서 사용) + Hit@k·Recall@k 채점
 │   ├── generation/            # 프롬프트, 가드, 출처 붙이기
-│   ├── pipeline/              # LangChain 체인 (create_chain)
+│   ├── pipeline/              # LangChain 체인 (create_chain, 서비스 검색 구현·k 설정)
 │   ├── observability/         # Langfuse 추적
 │   └── api/                   # 스트리밍 응답(SSE). FastAPI 앱은 맨 위 main.py
 ├── evaluation/

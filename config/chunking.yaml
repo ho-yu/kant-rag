@@ -9,7 +9,7 @@ chunking:
   max_table_tokens: 8000    # 표 전체 청크가 이보다 길면 경고만 남김 (표·row는 자르지 않음)
 
 index:
-  levels: [page, para, table]   # row: off — Qdrant 무료 플랜 용량 제한 / sent: 추후
+  levels: [page, para, table]   # row: off (처음엔 Qdrant Cloud 무료 플랜 용량 때문, 11/9 팀 서버로 옮긴 뒤에도 유지) / sent: 추후
   embedding_model: BAAI/bge-m3
   embedding_batch_size: 32
   device: cuda                  # cuda = NVIDIA GPU (못 쓰면 자동으로 CPU), cpu = 항상 CPU

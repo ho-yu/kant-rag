@@ -18,7 +18,7 @@ uv run pytest tests/storage -q
 ```
 
 전부 `passed`면 정상. PyTorch가 없으면 GPU 테스트는 `skipped`로 건너뛴다.
-Qdrant Cloud와 bge-m3 다운로드 없이 돈다 (로컬 Qdrant 폴더 + 가짜 임베딩). 내 `artifacts/`와 Qdrant Cloud는 건드리지 않는다.
+팀 Qdrant 서버와 bge-m3 다운로드 없이 돈다 (로컬 Qdrant 폴더 + 가짜 임베딩). 내 `artifacts/`와 팀 Qdrant 서버는 건드리지 않는다.
 
 ## 파일별 내용
 
@@ -32,11 +32,14 @@ Qdrant Cloud와 bge-m3 다운로드 없이 돈다 (로컬 Qdrant 폴더 + 가짜
 | GPU가 없으면 CPU로 대체 | `test_device_falls_back_to_cpu_without_gpu` |
 
 `storage/corpus.py`(jsonl 읽기)는 청킹 결과가 있어야 확인할 수 있어서 `tests/ingestion/test_chunking.py`의 `test_loader_reads_latest_only`에서 같이 확인한다.
+`qdrant_store.py`의 sparse·BM25 기능(`bm25_tokens`, `BM25Encoder`, sparse 업로드·검색)은 `tests/ingestion/test_index_sync.py`에서 확인한다.
 
 ## 전체 한 번에
 
 청킹 테스트까지 모두 돌리려면 레포 맨 위 폴더에서:
 
 ```
-uv run pytest
+uv run pytest -m "not integration"
 ```
+
+(`integration` 표시가 붙은 테스트는 팀 Qdrant 서버 접속·모델 다운로드가 필요해서 평소에는 뺀다.)

@@ -1,127 +1,57 @@
-# kant-rag
+# client — Streamlit 채팅 화면
 
-해운(shipping) PDF 문서를 근거로 답하는 RAG 기반 Q&A 서비스입니다.
-Naive RAG, 하이브리드 검색, 하이브리드 + 리랭킹 세 가지 방식을 비교합니다.
+해운(shipping) PDF 문서를 근거로 답하는 RAG Q&A 서비스의 채팅 화면입니다.
+화면은 검색기·모델을 직접 불러오지 않고, API 서버(`main.py`, FastAPI)에 질문을 보내 답을 받습니다.
+
+> 개발 환경 세팅(uv, `.env`), 서버 실행, 평가 방법은 저장소 맨 위 [README.md](../README.md)를 보세요.
 
 ---
 
-## 1. 로컬 개발 환경 세팅
+## 1. 실행
 
-처음 한 번만 하면 됩니다. 순서대로 따라 하세요.
-
-### 1-1. 미리 설치할 것
-
-| 도구 | 용도 | 확인 명령 |
-|---|---|---|
-| Git | 저장소 내려받기 | `git --version` |
-| uv | 파이썬 버전과 패키지 관리 | `uv --version` |
-
-Python은 따로 설치하지 않아도 됩니다. uv가 프로젝트에 맞는 Python 3.12를 자동으로 내려받습니다.
-
-**uv 설치**
-
-- macOS / Linux
-
-  ```bash
-  curl -LsSf https://astral.sh/uv/install.sh | sh
-  ```
-
-- Windows (PowerShell)
-
-  ```powershell
-  powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-  ```
-
-설치 후 터미널을 새로 열고 `uv --version`이 나오면 됩니다.
-
-### 1-2. 저장소 내려받기
+API 서버가 먼저 떠 있어야 합니다. 명령은 저장소 맨 위 폴더에서 실행합니다.
 
 ```bash
-git clone https://github.com/ho-yu/kant-rag.git
-cd kant-rag
+uv run python main.py                    # 1) API 서버 (0.0.0.0:8000)
+uv run streamlit run client/client.py    # 2) 채팅 화면
 ```
 
-PDF 데이터가 저장소에 포함되어 있어 내려받는 데 시간이 조금 걸립니다 (약 70MB).
-
-### 1-3. 패키지 설치
-
-```bash
-uv sync
-```
-
-- `.venv/` 폴더에 가상환경이 만들어지고, `uv.lock`에 적힌 버전 그대로 설치됩니다. 팀원 모두 같은 버전을 쓰게 됩니다.
-- 임베딩 모델용 PyTorch가 포함되어 있어 **처음 설치는 5분 이상 걸리고 디스크를 수 GB 사용합니다** (Linux는 GPU용 패키지까지 받아 약 6GB).
-- 가상환경을 직접 활성화(`activate`)할 필요는 없습니다. 아래처럼 명령 앞에 `uv run`을 붙이면 됩니다.
-
-> 패키지를 추가할 때는 `pip install` 대신 `uv add 패키지이름`을 사용하세요. `pyproject.toml`과 `uv.lock`이 함께 갱신되니 두 파일을 같이 커밋하면 됩니다.
-
-### 1-4. 환경 변수(.env) 만들기
-
-API 키 같은 비밀 값은 `.env` 파일에 넣습니다. 예시 파일을 복사해서 값을 채우세요.
-
-```bash
-# macOS / Linux
-cp .env.example .env
-
-# Windows (PowerShell)
-Copy-Item .env.example .env
-```
-
-| 변수 | 설명 |
+| `.env` 값 | 설명 |
 |---|---|
-| `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL` | 답변 생성 LLM 접속 정보 |
-| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST` | Langfuse 실행 기록 (클라우드: `https://cloud.langfuse.com`) |
-| `QDRANT_URL`, `QDRANT_API_KEY` | Qdrant 클라우드를 쓸 때만 입력. 로컬 모드면 비워 둡니다 |
+| `RAG_API_URL` | 질문을 보낼 백엔드 주소 (기본 `http://127.0.0.1:8000`) |
+| `RAG_API_KEY` | 백엔드 접속 키. 서버와 같은 값을 `X-API-Key`로 보냅니다 (OpenAI 키와 별개) |
+| `RAG_API_TIMEOUT` | 응답 대기 시간(초, 기본 600) |
 
-`.env`는 `.gitignore`에 등록되어 있어 커밋되지 않습니다. **API 키는 절대 커밋하거나 채팅에 붙여 넣지 마세요.**
-
-### 1-5. 설치 확인
-
-```bash
-uv run python -c "import fastapi, langchain, langfuse, qdrant_client; print('설치 OK')"
-uv run ruff check .
-uv run pytest
-```
-
-`설치 OK`가 출력되고 ruff가 `All checks passed!`를 보여 주면 준비가 끝난 것입니다.
-(지금은 테스트 코드가 없어서 pytest는 `no tests ran`으로 끝납니다. 정상입니다.)
+`.env`는 커밋하지 않습니다. **API 키는 절대 커밋하거나 채팅에 붙여 넣지 마세요.**
 
 ---
 
-## 2. 실행 방법
+## 2. 화면에서 고르는 것
 
-| 하고 싶은 일 | 명령 |
+사이드바의 **검색 설정**에서 고릅니다.
+
+| 항목 | 값 |
 |---|---|
-| 코드 스타일 검사 | `uv run ruff check .` |
-| 자동 정리(포맷) | `uv run ruff format .` |
-| 테스트 실행 | `uv run pytest` |
-| 파이썬 스크립트 실행 | `uv run python 파일경로.py` |
-| API 서버 실행 (API 코드 추가 후) | `uv run uvicorn rag_service.api.main:app --reload` |
+| 데이터셋(난이도) | Shipping · Basic / Intermediate / Advanced |
+| 검색 방식 | 기본 검색(naive) / 통합 검색(hybrid) / 통합 검색 + 재정렬(hybrid_rerank) |
+| 페이지 전체 참고 | 켜면 찾은 문단·표를 그 쪽 전체 원문으로 바꿔 답변에 넣습니다 (`page_context`) |
 
-API 서버를 띄운 뒤 브라우저에서 http://localhost:8000/docs 를 열면 FastAPI 문서 화면에서 질문을 보내 볼 수 있습니다.
-(API 코드는 아직 작성 전입니다. 모듈 경로는 구현할 때 맞춰 수정하세요.)
+- 데이터셋을 바꾸면 그 난이도의 **추천 검색 방식이 자동으로 골라지고** "(추천)" 표시가 붙습니다. 직접 바꾸면 그 값을 씁니다.
+  추천 값은 `client.py`의 `RECOMMENDED_MODE`에서 정합니다 (지금은 세 난이도 모두 hybrid).
+- 서버 쪽 검색은 retrieval_b를 쓰고, 난이도별 최종 문맥 수(basic 10 / intermediate 5 / advanced 8)는 서버(`src/rag_service/pipeline/chain.py`)가 정합니다.
+- 최근 5턴 대화를 같이 보내 짧은 후속 질문에도 이어서 답합니다.
+- `/query?stream=true`(SSE)로 진행 단계와 답변 미리보기를 받다가, 마지막에 검사가 끝난 최종 답변을 받습니다.
+- 답변 아래 "참고 문서 확인" 칸에서 출처(파일명, 페이지, 원문)를, 그 아래에서 요청 ID를 볼 수 있습니다.
 
 ---
 
-## 3. 폴더 구조
+## 3. 파일
 
-```
-kant-rag/
-├── data/                 # 원본 데이터 (shipping만 사용)
-│   ├── basic/shipping/          # PDF 15개 + 평가 JSON
-│   ├── intermediate/shipping/   # PDF 50개 + 평가 JSON
-│   └── advanced/shipping/       # PDF 120개 + 평가 JSON
-├── src/rag_service/      # 서비스 코드 (ingestion, retrieval, generation, api 등)
-├── config/               # 단계별 설정 파일
-├── evaluation/           # 평가 코드 (검색, 답변, 보안, 벤치마크)
-├── results/              # 비교표와 평가 결과
-├── artifacts/            # 추출 텍스트, 색인 등 생성물
-├── tests/                # 테스트 코드
-├── pyproject.toml        # 의존성 목록
-└── uv.lock               # 고정된 패키지 버전 (직접 수정하지 않음)
-```
-
-데이터 구성에 대한 설명은 [data/README.md](data/README.md)를 참고하세요.
+| 파일 | 내용 |
+|---|---|
+| `client.py` | 채팅 화면 |
+| `style.css` | 화면 모양 (`.streamlit/config.toml`과 함께) |
+| `client_test*.py` | 검색 비교·문맥 수 등 개인 실험용 화면 (서비스 화면과 별개) |
 
 ---
 
@@ -129,21 +59,7 @@ kant-rag/
 
 | 증상 | 해결 |
 |---|---|
-| `uv: command not found` | uv 설치 후 터미널을 새로 열어 주세요. |
-| `uv sync`가 오래 걸림 | PyTorch 설치 때문입니다. 처음 한 번만 오래 걸립니다. |
-| `import ragas`에서 `No module named 'langchain_community.chat_models.vertexai'` | ragas 0.4.3은 langchain-community 0.4 이상과 맞지 않습니다. `pyproject.toml`에서 `<0.4`로 고정해 두었으니 최신 코드를 받은 뒤 `uv sync`를 다시 실행하세요. |
-| 패키지가 꼬인 것 같음 | `.venv` 폴더를 지우고 `uv sync`를 다시 실행하세요. |
-
----
-
-## 5. Git 커밋 메시지 규칙
-
-`타입: 한 줄 설명` 형식으로 설명은 한글로 짧게 쓴다.
-
-| 타입 | 언제 | 예시 |
-|---|---|---|
-| `feat` | 새 기능이나 코드 추가 | `feat: PDF 페이지별 청킹 함수 추가` |
-| `fix` | 버그 수정 | `fix: BM25 한국어 토크나이저 오류 수정` |
-| `docs` | 문서만 수정 | `docs: 폴더 구조 설계 문서 추가` |
-| `chore` | 설정, 의존성, `.gitignore`, config 변경 | `chore: .gitignore 및 .env.example 추가` |
-| `refactor` | 동작은 같고 구조만 정리 | `refactor: retriever 인터페이스 분리` |
+| 연결 오류 | API 서버(`main.py`)가 떠 있는지, `RAG_API_URL`이 맞는지 확인하세요. |
+| 401 | `RAG_API_KEY`가 서버와 같은지 확인하세요. |
+| 429 | 서버의 동시 처리 한도(`RAG_MAX_CONCURRENT_REQUESTS`)를 넘었습니다. 잠시 뒤 다시 보내세요. |
+| 서버 시작 직후 응답이 없음 | 서버가 시작할 때 검색 자원을 미리 준비합니다(`RAG_WARMUP_*`). 준비가 끝날 때까지 기다리세요. |

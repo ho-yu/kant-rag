@@ -22,8 +22,8 @@ uv run pytest tests/ingestion -q -k restore            # 이름에 restore가 �
 전부 `passed`면 정상. `failed`가 나오면 방금 바꾼 코드가 기존 기능을 건드린 것이다.
 `data/` PDF가 없으면 PDF가 필요한 테스트는 `skipped`로 건너뛴다.
 
-OpenAI API 키, Qdrant Cloud, bge-m3 다운로드가 **없어도** 돈다 (가짜 LLM·가짜 임베딩·로컬 Qdrant 폴더를 쓴다).
-테스트는 임시 폴더에서 돌아서 내 `artifacts/`나 Qdrant Cloud를 건드리지 않는다.
+OpenAI API 키, 팀 Qdrant 서버, bge-m3 다운로드가 **없어도** 돈다 (가짜 LLM·가짜 임베딩·로컬 Qdrant 폴더를 쓴다).
+테스트는 임시 폴더에서 돌아서 내 `artifacts/`나 팀 Qdrant 서버를 건드리지 않는다.
 
 ## 파일별 내용
 
@@ -35,7 +35,7 @@ OpenAI API 키, Qdrant Cloud, bge-m3 다운로드가 **없어도** 돈다 (가�
 | 청크 ID와 부모 연결, 쪽마다 page 청크 1개 | `test_ids_and_parents`, `test_one_page_record_per_page` |
 | 문단이 쪽을 넘지 않음, 머리글·쪽 번호 제거 | `test_paragraphs_never_cross_pages`, `test_header_and_page_number_removed` |
 | 긴 문단은 문장 경계에서만 분할 | `test_long_paragraph_split_on_sentence_boundary` |
-| 표 청크와 row 청크, 표 각주 보존 | `test_table_and_rows`, `test_table_footnote_kept` |
+| 표 청크와 row 청크(설정에서 켰을 때), 표 각주 보존 | `test_table_and_rows`, `test_table_footnote_kept` |
 | 90MB 넘으면 쪽 경계에서 파일 분할 | `test_big_document_split_on_page_boundary` |
 | Qdrant 포인트 ID가 항상 같음 | `test_point_id_is_stable_uuid` |
 | 맥락 검사 (지어낸 숫자 거부, 문서 ID·쪽 번호는 허용) | `test_validate_context_rejects_new_numbers`, `test_context_may_mention_doc_id_and_page_number` |
@@ -64,3 +64,7 @@ OpenAI API 키, Qdrant Cloud, bge-m3 다운로드가 **없어도** 돈다 (가�
 | 문단이 끼어들어 번호가 밀려도 기존 벡터 재사용 | `test_shifted_ids_reuse_vectors_and_only_page_changes` |
 | `--index-only`, 올리는 레벨 변경 | `test_index_only_and_level_change` |
 | 되돌리기 후 Qdrant도 같이 맞춰짐 | `test_restore_syncs_qdrant` |
+| sparse 벡터(m3·bm25)가 올라가고 검색됨 | `test_sparse_vectors_are_uploaded_and_searchable` |
+| sparse가 없던 기존 컬렉션은 dense를 재사용해 다시 만듦, bm25를 추가해도 m3는 유지 | `test_old_collection_without_sparse_is_rebuilt_reusing_dense`, `test_adding_bm25_keeps_existing_m3` |
+| BM25 토큰(번호·코드는 통째로)과 토큰 번호가 항상 같음, BM25 가중치 식 | `test_bm25_tokens_keep_codes_whole_and_ids_are_stable`, `test_bm25_encoder_weights_follow_bm25` |
+| `config/chunking.yaml`의 `index.sparse` 읽기 | `test_sparse_kinds_from_config` |

@@ -3,6 +3,10 @@
 retrieval_a의 hybrid + rerank에서 리랭커 모델과 리랭커 입력 방식을 바꿔 검색 성능을 비교했다.
 결론: **지금 설정(`BAAI/bge-reranker-v2-m3`, 머리말 포함 입력)을 유지한다.**
 
+> 2026-11-16 참고: 이 수치는 11/11 당시 retrieval_a hybrid 설정(Dense 0.7 + Sparse 0.3 min-max) 기준이다.
+> 지금 retrieval_a hybrid는 Qdrant sparse 벡터로 dense·sparse 각 500개 후보를 받아 min-max 0.5 : 0.5로 합치므로(`config/retrieval_a/hybrid.yaml`) 다시 돌리면 값이 달라질 수 있다.
+> 서비스는 retrieval_b를 쓰며, 리랭커는 같은 `BAAI/bge-reranker-v2-m3`다.
+
 ## 조건
 
 | 항목 | 값 |
@@ -73,7 +77,7 @@ $G = "data/basic/shipping/evaluation/development.json","data/basic/shipping/eval
 python -m rag_service.retrieval_a.eval_retrieval --golden $G --profile bge-m3 --modes hybrid --k 50 --out artifacts/retrieval_a/eval_hit50
 ```
 
-**다른 리랭커**: `config/retrieval_a/models.yaml`에 리랭커만 다른 프로필을 잠시 추가한다 (팀 설정에는 커밋하지 않았다).
+**다른 리랭커**: `config/retrieval_a/models.yaml`에 리랭커만 다른 프로필이 들어 있다 (실험 때 추가했고 지금은 팀 설정에 커밋되어 있음).
 
 ```yaml
 bge-m3-rr-ko:

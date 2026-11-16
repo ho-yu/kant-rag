@@ -1,5 +1,12 @@
 # code review
 
+> 2026-11-16 참고: 아래 코드는 초기 버전(`main.py`에서 체인을 바로 실행하던 때, `create_chain`이 검색기 3개를 미리 만들던 때)을 보고 쓴 공부 기록이다. 지금 코드와 다른 점:
+> - `main.py`는 이제 FastAPI 서버다 (`/health`, `/query`, `/query?stream=true`). 체인은 `create_service_chain()`(질문 사전 판단 → 답변 → 사후 검사)으로 부르고, `trace_request`·`profile` 예시 코드는 더 이상 없다.
+> - `create_chain(domain, difficulty, profile=None, impl="retrieval_a", *, include_context, trace, retriever_pool, top_k)`로 인자가 늘었다. 서비스는 `get_rag_chain()`이 `impl="retrieval_b"`로 만든다 (`SERVICE_IMPL`, 난이도별 k는 `SERVICE_TOP_K`).
+> - 검색기는 미리 3개를 다 만들지 않고, 처음 요청한 방식만 만들어 재사용한다 (`RetrieverPool`, `RetrievalBPool`). 서버 시작 때 `RAG_WARMUP_*`로 미리 준비할 수 있다.
+> - 나눠 찾은 질문은 `retriever.map()`으로 동시에 검색하고, 모델은 `create_model()`(`generation/models.py`)로 만든다.
+> - 아래 2번에서 말하는 "알려진 문제 1번"(`rerank`를 넣으면 KeyError)은 지금 API 요청 검증(`retrieval_mode`는 `naive`·`hybrid`·`hybrid_rerank`만 허용)에서 422로 막히고, 체인 안에서도 KeyError 대신 "지원하지 않는 검색 방식" ValueError가 난다.
+
 1. Starting with main.py 
 ``` python {cmd}
 

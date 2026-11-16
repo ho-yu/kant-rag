@@ -1,7 +1,7 @@
 # 청킹 사양 (확정안)
 
-> 작성: 2026-11-05 / 대상: Basic 해운(shipping)부터, 이후 Intermediate·Advanced
-> 제출: 2026-11-13 13:00 KST
+> 작성: 2026-11-05 / 대상: 해운(shipping) Basic → Intermediate → Advanced (세 난이도 모두 청킹·색인 완료)
+> 제출: 2026-11-13 13:00 KST / 최종 점검: 2026-11-16 (현재 코드·설정에 맞춰 갱신)
 
 ## 1. 구조 (부모-자식)
 
@@ -10,12 +10,13 @@
 | `page` | 쪽 전체 | - | O | O |
 | `para` | 문단 | 쪽 | O | O |
 | `table` | 표 전체 | 쪽 | O | O |
-| `row` | 표의 한 행 + 컬럼명 (절대 안 쪼갬) | 표 | O | **off** (Qdrant 무료 플랜 용량 제한) |
-| `sent` | 문장 | 문단 | 추후 | 추후 |
+| `row` | 표의 한 행 + 컬럼명 (절대 안 쪼갬) | 표 | **off** (기본, 코드는 있음) | **off** |
+| `sent` | 문장 | 문단 | 없음 | 없음 |
 
 - 오버랩 없음. 문단이 300토큰을 넘으면 문장 경계로만 분할 (안전장치. Basic·Intermediate에는 해당 문단 없음).
 - 쪽 경계를 넘는 청크 없음 (`page` 보존).
-- 임베딩: bge-m3 (dense). BM25: `rank-bm25`.
+- `row`는 처음에 Qdrant 무료 플랜 용량 때문에 Qdrant에서만 껐고, 지금은 jsonl에서도 끈 상태다 (`config/chunking.yaml`의 `jsonl_levels`·`index.levels`에 다시 넣으면 켜짐).
+- 임베딩: bge-m3 dense + Qdrant sparse 벡터 `m3`(bge-m3 단어 가중치)·`bm25`(Kiwi BM25). retrieval_b의 BM25는 `rank-bm25`로 서버 메모리에 색인한다.
 - 답변 생성 모델: gpt-6-luna.
 
 ## 2. PDF 읽기 규칙 (`pdf_reader.py`)
@@ -37,7 +38,7 @@
 
 ## 3. 표 처리
 
-- 표 전체를 청크 하나(`table`, 마크다운 표)로 저장하고, 행마다 `row` 청크를 따로 만든다.
+- 표 전체를 청크 하나(`table`, 마크다운 표)로 저장하고, `row`를 켜면 행마다 `row` 청크를 따로 만든다 (지금은 off).
 - row 형식: `열 이름: 값 | 열 이름: 값 …` (값 안의 `/`와 헷갈리지 않게 `|`로 구분).
 - 모든 row에 표 제목, 컬럼명, 각주를 같이 붙인다. 표와 row는 잘리지 않는다.
 - 근거: TARGET 벤치마크에서 row 단위와 표 전체의 검색 성능은 비슷했고, 컬럼명만 넣을 때 성능이 급락해서 행 값과 표 제목이 같이 필요하다고 확인.
@@ -61,12 +62,15 @@
 - row의 `context`는 속한 표의 것을 그대로 쓴다 (LLM 호출 없음).
 - 캐시(`context_cache.jsonl`): 키 = 프롬프트 버전 + 모델 + 쪽 원문 + 청크 원문. 같으면 LLM을 다시 부르지 않는다.
 - 모델: config `context.model` (기본 gpt-6-luna). 환경변수 `OPENAI_CONTEXT_MODEL`이 있으면 그 값.
-- 예상 호출량 (추정, o200k 토크나이저 기준):
+- 호출량: 처음엔 o200k 토크나이저로 추정했고(출력은 청크당 60토큰 가정), 아래 실측은 첫 전체 실행의 `manifest.json` `runs` 기록이다.
 
-| 난이도 | 호출 수(쪽) | 입력 토큰 | 출력 토큰 (청크당 60 가정) |
+| 난이도 | 호출 수(쪽) | 입력 토큰 (추정 → 실측) | 출력 토큰 (추정 → 실측) |
 |---|---|---|---|
-| Basic | 360 | 약 0.45M | 약 0.10M |
-| Intermediate | 3,750 | 약 5.7M | 약 0.7M |
+| Basic | 360 | 약 0.45M → 0.46M | 약 0.10M → 0.13M |
+| Intermediate | 3,750 | 약 5.7M → 5.71M | 약 0.7M → 1.15M |
+| Advanced | 18,000 | - → 22.96M | - → 6.99M |
+
+- 숫자 검사로 버린 맥락은 Intermediate 1개, Advanced 1개다 (나머지 청크는 모두 맥락이 채워짐).
 
 ## 5. ID와 payload
 
@@ -78,21 +82,21 @@
   → 검색 결과 `Document.page_content` = 원문, `Document.metadata["book_id"]`, `["page"]` (팀 `chain.py`의 `format_docs`와 맞음)
 - 페이로드 인덱스: `metadata.level`, `metadata.book_id`, `metadata.page`
 
-## 6. 저장 (jsonl, 로컬 전용)
+## 6. 저장 (jsonl)
 
 ```
 artifacts/corpus/basic/shipping/
-├─ SB01.jsonl … SB15.jsonl     ← 최신만. 문서 하나 = 파일 하나 (쪽 + 문단 + 표 + row)
+├─ SB01.jsonl … SB15.jsonl     ← 최신만. 문서 하나 = 파일 하나 (쪽 + 문단 + 표, row는 켰을 때만)
 ├─ manifest.json                ← 문서별 버전·지문·청크 수·이력, 실행 기록
-├─ context_cache.jsonl          ← 맥락 캐시 (이것만 깃에 커밋해서 팀원과 공유)
-└─ history/
+├─ context_cache.jsonl          ← 맥락 캐시
+└─ history/                     ← 로컬 전용 (깃에 올리지 않음)
    └─ SB02/v1.jsonl             ← 바뀌거나 지워진 문서의 이전 버전 (바뀐 문서만)
 ```
 
 - 파일 안 순서: 쪽 레코드 → 그 쪽의 자식(문단, 표, row) → 다음 쪽 … 항상 같은 순서로 쓴다.
 - 문서 파일이 90MB를 넘으면 `SB01_001.jsonl`, `SB01_002.jsonl`로 나눈다. 쪽 경계에서만 나눠서 한 쪽은 절대 두 파일로 갈라지지 않는다.
   (90MB는 1024 기준 MiB, GitHub 파일 한도는 100MiB. 실제 문서 하나는 최대 약 1.4MB라 거의 안 나뉜다.)
-- 청크 파일·manifest·history는 깃에 올리지 않는다 (아래 .gitignore). 팀원은 같은 명령으로 똑같이 만들 수 있다.
+- 처음 계획은 청크 파일·manifest를 로컬 전용으로 두는 것이었지만, 지금은 **청크 jsonl·manifest·context_cache를 깃에 올리고 `history/`만 뺀다** (아래 .gitignore).
   같은 PDF·코드·설정이면 청킹 결과가 똑같고, `context_cache.jsonl`이 있으면 OpenAI를 다시 부르지 않는다.
 - `manifest.json` 문서 항목: `version`, `files`, `fingerprint`(PDF·설정·코드 해시), `chunks`, `context`(토큰·실패 수), `history`(이전 버전 목록), `updated_at`.
 - 측정한 크기 (맥락 없이, 2026-11-05):
@@ -103,16 +107,17 @@ artifacts/corpus/basic/shipping/
 | Intermediate | 50 | 3,750 | 3,750 | 7,717 | 3,750 | 27,715 | 44.7MB / 약 0.9MB |
 | Advanced | 120 | 18,000 | 18,000 | 67,851 | 21,126 | 100,889 | 171.4MB / 약 1.4MB |
 
-`.gitignore`에 추가할 내용:
+- 위 표는 row를 켰을 때 측정한 값이다. 지금 jsonl에는 row가 없다 (page + para + table: Basic 1,960 / Intermediate 15,217 / Advanced 106,977개).
+
+지금 `.gitignore`의 artifacts 부분 (청크 jsonl·manifest는 커밋, 구버전만 제외):
 
 ```
-# 청킹 결과는 로컬 전용 (맥락 캐시만 공유)
-artifacts/corpus/**/*.jsonl
-!artifacts/corpus/**/context_cache.jsonl
-artifacts/corpus/**/manifest.json
+#artifacts/corpus/**/*.jsonl
+#!artifacts/corpus/**/context_cache.jsonl
+#artifacts/corpus/**/manifest.json
 artifacts/corpus/**/history/
-artifacts/qdrant_local/
-results/chunk_coverage/
+#artifacts/qdrant_local/
+#results/chunk_coverage/
 ```
 
 ## 7. 설정 (config/chunking.yaml)
@@ -121,16 +126,22 @@ results/chunk_coverage/
 chunking:
   max_chunk_tokens: 300     # 넘는 문단은 문장 경계로만 분할
   overlap_tokens: 0         # 오버랩 없음
-  jsonl_levels: [page, para, table, row]   # sent는 추후
+  jsonl_levels: [page, para, table]   # row: off — 필요하면 다시 추가 / sent: 추후
   tokenizer: BAAI/bge-m3    # 토큰 수를 셀 때 쓰는 토크나이저 (임베딩 모델과 같게)
   max_table_tokens: 8000    # 표 전체 청크가 이보다 길면 경고만 남김 (표·row는 자르지 않음)
 
 index:
-  levels: [page, para, table]   # row: off — Qdrant 무료 플랜 용량 제한 / sent: 추후
+  levels: [page, para, table]   # row: off / sent: 추후
   embedding_model: BAAI/bge-m3
   embedding_batch_size: 32
+  device: cuda                  # cuda = NVIDIA GPU (못 쓰면 자동으로 CPU), cpu = 항상 CPU
   collection_prefix: kant       # 컬렉션 이름 = kant_{도메인}_{난이도}_{모델}  예) kant_shipping_basic_bge-m3
   local_path: artifacts/qdrant_local   # QDRANT_URL이 비어 있을 때만 쓰는 로컬 저장 위치
+  sparse: [m3, bm25]            # 같이 올릴 sparse 벡터. m3 = bge-m3 단어 가중치, bm25 = Kiwi BM25, [] = 끔
+  sparse_batch_size: 16
+  sparse_max_length: 4096       # m3 sparse 만들 때 청크를 읽는 최대 토큰 수
+  bm25_k1: 1.5                  # BM25 (rank_bm25 기본값과 같음). IDF는 Qdrant가 계산
+  bm25_b: 0.75
 
 jsonl:                      # 문서 하나 = 파일 하나 (SB01.jsonl). 구버전은 history/SB01/v1.jsonl (로컬 전용)
   max_shard_mb: 90          # 문서 파일이 넘으면 SB01_001, SB01_002 … 로 분할
@@ -168,7 +179,7 @@ uv run python -m rag_service.ingestion.menu
  q. 종료
 ```
 
-- **1. 청킹 실행:** 주제 → 난이도 → 바뀐 문서 미리보기(새 문서·바뀐 문서·삭제된 PDF·그대로) → 옵션(맥락 생성, Qdrant 동기화, 전부 다시) 켜고 끄기 → `s` 실행 → `y` 확인.
+- **1. 청킹 실행:** 주제 → 난이도 → 바뀐 문서 미리보기(새 문서·바뀐 문서·삭제된 PDF·그대로) → 옵션 켜고 끄기(`1` 맥락 생성, `2` Qdrant 동기화, `3` 전부 다시, `4` sparse bge-m3, `5` sparse BM25 — 4·5는 동기화가 켜져 있을 때만 적용) → `s` 실행 → `y` 확인.
   `.env`에 OPENAI_API_KEY나 QDRANT_URL이 없으면 화면에 경고가 나온다.
 - **2. 되돌리기:** 주제 → 난이도 → 이전 버전이 있는 문서 목록 → 버전 목록(보관 시각·이유·청크 수) → 선택한 버전과 현재의 쪽별 차이 미리보기 → `y` 확인.
   차이는 ID가 아니라 원문으로 비교해서 번호가 밀려도 "문단 1개 추가"처럼 정확히 나온다.
@@ -185,6 +196,7 @@ uv run python -m rag_service.ingestion.build_corpus --difficulty basic
 #   --index-only       청킹 없이 지금 jsonl에 맞춰 Qdrant만 동기화
 #   --restore SB02@v1  문서 하나를 history의 v1로 되돌림 (Qdrant도 맞춤)
 #   --reindex          Qdrant 컬렉션을 지우고 전부 다시 임베딩
+#   --sparse m3,bm25   같이 올릴 sparse 벡터 (m3 / bm25 / none). 기본: config index.sparse
 #   --force            바뀐 게 없어도 전부 다시 청킹 / --books SB01 SB02 일부 문서만
 
 # 근거 보존 검사 (평가 전용) → results/chunk_coverage/
@@ -246,9 +258,9 @@ docs[0].metadata["book_id"], docs[0].metadata["page"], docs[0].metadata["parent_
 
 | 실험 | levels | 상태 |
 |---|---|---|
-| A | `page` | 진행 |
-| B | `para` + `table` | 진행 |
-| C | `row` + `sent` 추가 | 추후 |
+| A | `page` | 검색 레벨로는 안 씀. 찾은 청크를 쪽 전체로 바꾸는 옵션(`page_context`, 쪽 확장)으로 반영 |
+| B | `para` + `table` | 검색기 기본 레벨 (retrieval_a·retrieval_b 모두) |
+| C | `row` + `sent` 추가 | 하지 않음 (row off, sent 없음) |
 
 - 개발용 질문(`development.json`)으로만 조정한다. `additional`, `expansion_validation`은 최종 비교용.
 - 정답 인용(`quote`)은 청킹 결과 검사용이고 색인, 검색, 프롬프트에는 넣지 않는다.
@@ -265,7 +277,10 @@ docs[0].metadata["book_id"], docs[0].metadata["page"], docs[0].metadata["parent_
 
 - Basic에서 청크 하나에 안 들어간 16개는 2~4개 문단에 걸친 인용이다. 부모 쪽을 LLM에 넘기면 보완된다.
 
-## 12. Qdrant Cloud 용량 (추정)
+## 12. Qdrant Cloud 용량 (추정, 참고용)
+
+> 11/9에 Qdrant를 팀 내부 서버(Docker)로 옮겨서 아래 무료 플랜 제한은 더 이상 해당 없다. row를 끈 이유를 남기려고 둔다.
+> 지금 컬렉션에는 dense 외에 sparse 벡터(m3·bm25)도 있어서 아래 추정보다 용량을 더 쓴다.
 
 - 무료 플랜: RAM 1GB, 디스크 4GB. 1주 미사용 시 중지, 4주 후 삭제.
 - 벡터 1개 ≈ 4KB (1024차원 float32).
@@ -289,20 +304,20 @@ src/rag_service/ingestion/            ← 청킹 전용
   └─ menu.py                          텍스트 메뉴 (청킹 실행, 되돌리기)
 src/rag_service/storage/              ← 공통 (검색·생성 코드도 import)
   ├─ corpus.py                        최신 jsonl 읽기 (load_chunks, PageStore), 설정 읽기
-  └─ qdrant_store.py                  컬렉션 이름, 접속, bge-m3 임베딩, level_filter
+  └─ qdrant_store.py                  컬렉션 이름, 접속, bge-m3 임베딩, level_filter, sparse(m3·bm25), bm25_tokens
 evaluation/retrieval/check_chunk_coverage.py   근거 보존 검사 (평가 전용)
 tests/ingestion/test_chunking.py      청킹·분할·증분·추가/삭제/되돌리기·맥락(가짜 LLM) 테스트
 tests/ingestion/test_menu.py          메뉴 (입력을 흘려 넣어 화면·결과 확인)
-tests/ingestion/test_index_sync.py    로컬 Qdrant + 가짜 임베딩: 바뀐 것만 동기화, 번호 밀림, 되돌리기
+tests/ingestion/test_index_sync.py    로컬 Qdrant + 가짜 임베딩: 바뀐 것만 동기화, 번호 밀림, 되돌리기, sparse(m3·bm25) 업로드
 tests/storage/test_qdrant_store.py    공통 기능: LangChain 읽기, 컬렉션 이름, level_filter, GPU→CPU 대체
 ```
 
 ## 14. 남은 확인사항
 
-- [ ] Basic으로 맥락 생성 실제 비용, 시간 측정 (API 키 필요)
-- [ ] bge-m3 실제 임베딩 + Qdrant Cloud 업서트 테스트 (.env의 QDRANT_URL, QDRANT_API_KEY)
-- [ ] .gitignore에 6번의 내용 추가 (청크 jsonl·manifest·history는 로컬 전용, context_cache만 커밋)
-- [ ] 임베딩 속도 확인: 윈도우 기본 PyTorch는 CPU 버전일 수 있음 (Advanced 약 10.7만 청크)
-- [ ] Qdrant 계정 소유자 결정. 제출 전까지 클러스터 계속 사용.
+- [x] 맥락 생성 실제 토큰 측정 → 4번 표 (세 난이도, `manifest.json`의 `runs`)
+- [x] bge-m3 실제 임베딩 + Qdrant 업서트 → 세 난이도 모두 올라감
+- [x] .gitignore 정리 → history만 제외하고 청크 jsonl·manifest·context_cache는 커밋 (6번)
+- [x] 임베딩 속도: `index.device: cuda`로 GPU 사용 (Advanced 약 10.7만 청크)
+- [x] Qdrant 위치 → 11/9 팀 내부 서버(Docker)로 이전. Qdrant Cloud는 더 이상 쓰지 않음
 - [ ] **Intermediate 작업 시작 시 가장 먼저 확인:** 표 각주 위치, 깨진 헤더 (자동 검사로는 각주가 표·row에 붙는 것 확인됨, 눈으로 몇 쪽 더 확인)
-- [ ] 문장(`sent`) 레벨은 여유될 때 시도
+- [ ] 문장(`sent`) 레벨은 여유될 때 시도 (지금은 만들지 않음)
